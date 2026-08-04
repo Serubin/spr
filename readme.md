@@ -123,6 +123,7 @@ Run `git spr update` to sync your entire stack. New commits get new PRs; amended
 | `--count`     | `-c` | Update a specific number of PRs from the bottom of the stack |
 | `--reviewer`  | `-r` | Add reviewers to newly created pull requests |
 | `--no-rebase` | `--nr` | Disable rebasing (also supports `SPR_NOREBASE` env var) |
+| `--no-stack`  | `--ns` | Don't register the pull requests as a GitHub stack |
 
 ### Amending commits
 
@@ -157,6 +158,41 @@ Finish with `git spr edit --done` (add `-u` to also update). Cancel with `git sp
 
 Use `git spr sync` to pull remote changes into your local stack. Useful after PRs have been merged or updated on GitHub.
 
+### GitHub native stacks
+
+GitHub shipped [stacked pull requests](https://docs.github.com/en/pull-requests/how-tos/stacked-pull-requests)
+in public preview in July 2026. `git spr update` registers your pull requests as
+a native stack, so GitHub shows the stack map in the merge box, the layer
+numbers on each pull request, and the **Merge stack** button.
+
+Nothing about the local workflow changes -- it's still one commit per pull
+request. spr keeps its own branches and calls GitHub's stacks API directly, so
+there's no dependency on the `gh` CLI or its `gh stack` extension. Others can
+still run `gh stack checkout <number>` to pull your stack down.
+
+`git spr status` shows the stack it belongs to:
+
+```
+stack #7 → main (3 pull requests)
+[✅✅✅✅] 60: Feature 3
+[✅✅✅✅] 59: Feature 2
+[✅✅✅✅] 58: Feature 1
+```
+
+Turn it off with `githubStack: false` in `.spr.yml`, or per invocation with
+`git spr update --no-stack` / `git spr merge --no-stack`. If the API isn't
+available -- GitHub Enterprise, or a repository without the preview -- spr warns
+once and behaves exactly as it did before.
+
+**A stack is rebuilt, not edited, when you reorder or drop a commit.** GitHub
+rejects base branch changes on a stacked pull request, so spr takes the stack
+apart before rewriting the chain and puts it back afterwards. That mints a new
+stack number, which reviewers can see. Adding a commit on top, or amending one,
+leaves the number alone.
+
+Commits marked **WIP** stop the stack there: spr doesn't manage pull requests
+above one, so it won't include them.
+
 ### Merging
 
 Use `git spr merge` instead of the GitHub UI to merge in the correct order:
@@ -169,9 +205,25 @@ MERGED #60 Feature 3
 [✅❌✅✅] 61: Feature 4
 ```
 
-spr finds the top mergeable PR in the stack, combines all commits up to it into a single PR, merges it, and closes the intermediate PRs. This avoids triggering redundant CI runs.
+With native stacks enabled, spr hands the whole merge to GitHub: every pull
+request up to the top mergeable one lands as a single all-or-nothing operation,
+and each one shows as **Merged** rather than closed. GitHub then re-targets and
+rebases whatever is left of the stack.
 
 Use `--count N` to merge only the bottom N pull requests.
+
+If the pull requests aren't registered as a stack -- `githubStack: false`, a
+merge queue, or an unsupported host -- spr falls back to its original behavior:
+it finds the top mergeable PR, retargets it to the base branch so that one merge
+carries every commit below it, merges it, and closes the intermediate PRs. That
+avoids redundant CI runs, but the lower PRs show as **Closed**, not merged.
+
+Two things worth knowing about the native merge:
+
+- **Ctrl-C doesn't cancel it.** The merge runs on GitHub; interrupting spr only
+  stops it from waiting. Re-run `git spr status` to see where it landed.
+- A merge queue reports the stack as *queued*, not merged. spr says so rather
+  than claiming the code has landed.
 
 ### Merge status bits
 
@@ -211,6 +263,7 @@ Configuration is created automatically on first run. Repository config lives in 
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
+| `githubStack` | bool | `true` | Register the pull requests as a GitHub native stack, so the stack appears in the GitHub UI and can be merged there |
 | `requireChecks` | bool | `true` | Require checks to pass in order to merge |
 | `requiredChecks` | list | | List of check names that must pass. When set, only these checks are evaluated; all others are ignored |
 | `requireApproval` | bool | `true` | Require PR approval in order to merge |

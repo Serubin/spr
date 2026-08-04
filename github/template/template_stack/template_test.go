@@ -10,7 +10,7 @@ import (
 )
 
 func TestTitle(t *testing.T) {
-	templatizer := NewStackTemplatizer(false)
+	templatizer := NewStackTemplatizer(false, false)
 	info := &github.GitHubInfo{}
 
 	tests := []struct {
@@ -69,7 +69,7 @@ func TestTitle(t *testing.T) {
 }
 
 func TestBody_EmptyStack(t *testing.T) {
-	templatizer := NewStackTemplatizer(false)
+	templatizer := NewStackTemplatizer(false, false)
 	info := &github.GitHubInfo{
 		PullRequests: []*github.PullRequest{},
 	}
@@ -94,7 +94,7 @@ func TestBody_EmptyStack(t *testing.T) {
 }
 
 func TestBody_WithStack_NoTitles(t *testing.T) {
-	templatizer := NewStackTemplatizer(false)
+	templatizer := NewStackTemplatizer(false, false)
 
 	commit1 := git.Commit{
 		CommitID: "commit1",
@@ -171,7 +171,7 @@ func TestBody_WithStack_NoTitles(t *testing.T) {
 }
 
 func TestBody_WithStack_WithTitles(t *testing.T) {
-	templatizer := NewStackTemplatizer(true)
+	templatizer := NewStackTemplatizer(true, false)
 
 	commit1 := git.Commit{
 		CommitID: "commit1",
@@ -228,7 +228,7 @@ func TestBody_WithStack_WithTitles(t *testing.T) {
 }
 
 func TestBody_StackOrder(t *testing.T) {
-	templatizer := NewStackTemplatizer(false)
+	templatizer := NewStackTemplatizer(false, false)
 
 	commit1 := git.Commit{
 		CommitID: "commit1",
@@ -278,7 +278,7 @@ func TestBody_StackOrder(t *testing.T) {
 }
 
 func TestBody_CurrentCommitAtStart(t *testing.T) {
-	templatizer := NewStackTemplatizer(false)
+	templatizer := NewStackTemplatizer(false, false)
 
 	commit1 := git.Commit{
 		CommitID: "commit1",
@@ -316,7 +316,7 @@ func TestBody_CurrentCommitAtStart(t *testing.T) {
 }
 
 func TestBody_CurrentCommitAtEnd(t *testing.T) {
-	templatizer := NewStackTemplatizer(false)
+	templatizer := NewStackTemplatizer(false, false)
 
 	commit1 := git.Commit{
 		CommitID: "commit1",
@@ -354,7 +354,7 @@ func TestBody_CurrentCommitAtEnd(t *testing.T) {
 }
 
 func TestBody_EmptyBody(t *testing.T) {
-	templatizer := NewStackTemplatizer(false)
+	templatizer := NewStackTemplatizer(false, false)
 
 	commit := git.Commit{
 		CommitID: "commit1",
@@ -377,7 +377,7 @@ func TestBody_EmptyBody(t *testing.T) {
 }
 
 func TestBody_SinglePRInStack(t *testing.T) {
-	templatizer := NewStackTemplatizer(false)
+	templatizer := NewStackTemplatizer(false, false)
 
 	commit := git.Commit{
 		CommitID: "commit1",
@@ -426,7 +426,7 @@ func TestBody_WithTitlesVsWithoutTitles(t *testing.T) {
 	}
 
 	// Test without titles
-	templatizerNoTitles := NewStackTemplatizer(false)
+	templatizerNoTitles := NewStackTemplatizer(false, false)
 	resultNoTitles := templatizerNoTitles.Body(info, commit2, nil)
 
 	// Should NOT contain PR titles
@@ -437,7 +437,7 @@ func TestBody_WithTitlesVsWithoutTitles(t *testing.T) {
 	assert.Contains(t, resultNoTitles, "- #2")
 
 	// Test with titles
-	templatizerWithTitles := NewStackTemplatizer(true)
+	templatizerWithTitles := NewStackTemplatizer(true, false)
 	resultWithTitles := templatizerWithTitles.Body(info, commit2, nil)
 
 	// Should contain PR titles
@@ -446,7 +446,7 @@ func TestBody_WithTitlesVsWithoutTitles(t *testing.T) {
 }
 
 func TestBody_Structure(t *testing.T) {
-	templatizer := NewStackTemplatizer(false)
+	templatizer := NewStackTemplatizer(false, false)
 
 	commit := git.Commit{
 		CommitID: "commit1",
@@ -474,7 +474,7 @@ func TestBody_Structure(t *testing.T) {
 }
 
 func TestBody_RealWorldExample(t *testing.T) {
-	templatizer := NewStackTemplatizer(true)
+	templatizer := NewStackTemplatizer(true, false)
 
 	commit1 := git.Commit{
 		CommitID: "abc123",
@@ -530,10 +530,10 @@ func TestBody_RealWorldExample(t *testing.T) {
 
 func TestNewStackTemplatizer(t *testing.T) {
 	// Test that constructor works correctly
-	templatizer1 := NewStackTemplatizer(false)
+	templatizer1 := NewStackTemplatizer(false, false)
 	assert.NotNil(t, templatizer1)
 
-	templatizer2 := NewStackTemplatizer(true)
+	templatizer2 := NewStackTemplatizer(true, false)
 	assert.NotNil(t, templatizer2)
 
 	// They should be different instances
@@ -608,7 +608,7 @@ It even includes some **markdown** formatting.
 		},
 	}
 
-	templatizer := NewStackTemplatizer(false)
+	templatizer := NewStackTemplatizer(false, false)
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			body := templatizer.Body(tc.info, tc.commit, nil)
