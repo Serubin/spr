@@ -511,12 +511,25 @@ func (c *client) UpdatePullRequest(ctx context.Context, gitcmd git.GitInterface,
 	_, err := c.api.UpdatePullRequest(ctx, input)
 
 	if err != nil {
-		log.Fatal().
+		// Don't exit: dying midway through a reorder leaves part of the stack
+		// on the target branch with no way back except a manual fixup.
+		log.Error().
 			Str("id", pr.ID).
 			Int("number", pr.Number).
 			Str("title", pr.Title).
 			Err(err).
 			Msg("pull request update failed")
+		return
+	}
+
+	// Record what was written so a second update in the same run compares
+	// against the live state rather than what GetInfo read.
+	if !c.config.User.PreserveTitleAndBody {
+		pr.Title = title
+		pr.Body = body
+	}
+	if !pr.InQueue {
+		pr.ToBranch = baseRefName
 	}
 }
 

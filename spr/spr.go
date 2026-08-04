@@ -411,6 +411,33 @@ func (sd *stackediff) UpdatePullRequests(ctx context.Context, reviewers []string
 
 	wg.Wait()
 
+	// The reorder pass retargets every pull request, but the update queue stops
+	// at the first WIP commit and at --count. Re-parent whatever it missed.
+	queued := make(map[*github.PullRequest]bool, len(updateQueue))
+	for _, update := range updateQueue {
+		queued[update.pr] = true
+	}
+	// Keyed by commit id, which survives an amend even when the hash is stale.
+	prByCommitID := make(map[string]*github.PullRequest, len(githubInfo.PullRequests))
+	for _, pr := range githubInfo.PullRequests {
+		prByCommitID[pr.Commit.CommitID] = pr
+	}
+	// WIP commits are included: their pull requests stay open and remain part
+	// of the chain even though spr stops managing the stack above them.
+	var prevStackCommit *git.Commit
+	for i := range localCommits {
+		commit := &localCommits[i]
+		pr := prByCommitID[commit.CommitID]
+		if pr == nil {
+			continue
+		}
+		if !queued[pr] {
+			pr.Commit = *commit
+			sd.github.UpdatePullRequest(ctx, sd.gitcmd, githubInfo, sortedPullRequests, pr, *commit, prevStackCommit)
+		}
+		prevStackCommit = commit
+	}
+
 	sd.profiletimer.Step("UpdatePullRequests::commitUpdateQueue")
 
 	sd.StatusPullRequests(ctx)
@@ -628,6 +655,10 @@ func (sd *stackediff) ProfilingSummary() {
 
 func commitsReordered(localCommits []git.Commit, pullRequests []*github.PullRequest) bool {
 	for i := 0; i < len(pullRequests); i++ {
+		// Fewer local commits than pull requests means the mapping changed.
+		if i >= len(localCommits) {
+			return true
+		}
 		if localCommits[i].CommitID != pullRequests[i].Commit.CommitID {
 			return true
 		}
