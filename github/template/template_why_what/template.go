@@ -10,10 +10,10 @@ import (
 	"github.com/ejoffe/spr/github/template"
 )
 
-type WhyWhatTemplatizer struct{}
+type WhyWhatTemplatizer struct{ githubStack bool }
 
-func NewWhyWhatTemplatizer() *WhyWhatTemplatizer {
-	return &WhyWhatTemplatizer{}
+func NewWhyWhatTemplatizer(githubStack bool) *WhyWhatTemplatizer {
+	return &WhyWhatTemplatizer{githubStack: githubStack}
 }
 
 func (t *WhyWhatTemplatizer) Title(info *github.GitHubInfo, commit git.Commit) string {
@@ -69,7 +69,7 @@ func (t *WhyWhatTemplatizer) Body(info *github.GitHubInfo, commit git.Commit, pr
 	body += "**Stack**:\n"
 	body += template.FormatStackMarkdown(commit, info.PullRequests, true)
 	body += "---\n"
-	body += template.ManualMergeNotice()
+	body += template.ManualMergeNotice(t.githubStack)
 	return body
 }
 
