@@ -21,6 +21,7 @@ import (
 	"github.com/ejoffe/spr/config/config_parser"
 	"github.com/ejoffe/spr/git"
 	"github.com/ejoffe/spr/github"
+	"github.com/ejoffe/spr/github/githubclient/gen/genclient"
 )
 
 // NewStackedPR constructs and returns a new stackediff instance.
@@ -47,6 +48,11 @@ type stackediff struct {
 	output       io.Writer
 	input        io.Reader
 	synchronized bool // When true code is executed without goroutines. Allows test to be deterministic
+
+	// lastStack is remembered so status doesn't look it up a second time.
+	stackWarned     bool
+	lastStack       *github.Stack
+	stackLookupDone bool
 }
 
 // AmendCommit enables one to easily amend a commit in the middle of a stack
@@ -299,21 +305,34 @@ func (sd *stackediff) UpdatePullRequests(ctx context.Context, reviewers []string
 
 	// close prs for deleted commits
 	var validPullRequests []*github.PullRequest
+	var closingPullRequests []*github.PullRequest
 	localCommitMap := map[string]*git.Commit{}
 	for _, commit := range localCommits {
 		localCommitMap[commit.CommitID] = &commit
 	}
 	for _, pr := range githubInfo.PullRequests {
 		if _, found := localCommitMap[pr.Commit.CommitID]; !found {
-			sd.github.CommentPullRequest(ctx, pr, "Closing pull request: commit has gone away")
-			sd.github.ClosePullRequest(ctx, pr)
+			closingPullRequests = append(closingPullRequests, pr)
 		} else {
 			validPullRequests = append(validPullRequests, pr)
 		}
 	}
+
+	reordered := commitsReordered(localCommits, validPullRequests)
+
+	// GitHub refuses to change the base branch of a stacked pull request, and a
+	// closed one stays behind as a dead member. Both are about to happen.
+	if len(closingPullRequests) > 0 || reordered {
+		sd.dissolveStack(ctx, githubInfo.PullRequests)
+	}
+
+	for _, pr := range closingPullRequests {
+		sd.github.CommentPullRequest(ctx, pr, "Closing pull request: commit has gone away")
+		sd.github.ClosePullRequest(ctx, pr)
+	}
 	githubInfo.PullRequests = validPullRequests
 
-	if commitsReordered(localCommits, githubInfo.PullRequests) {
+	if reordered {
 		wg := new(sync.WaitGroup)
 		wg.Add(len(githubInfo.PullRequests))
 
@@ -440,6 +459,9 @@ func (sd *stackediff) UpdatePullRequests(ctx context.Context, reviewers []string
 
 	sd.profiletimer.Step("UpdatePullRequests::commitUpdateQueue")
 
+	sd.reconcileStack(ctx, desiredStack(localCommits, githubInfo.PullRequests))
+	sd.profiletimer.Step("UpdatePullRequests::reconcileStack")
+
 	sd.StatusPullRequests(ctx)
 }
 
@@ -502,13 +524,22 @@ func (sd *stackediff) MergePullRequests(ctx context.Context, count *uint) {
 	}
 	prToMerge := githubInfo.PullRequests[prIndex]
 
+	mergeMethod, err := sd.config.MergeMethod()
+	check(err)
+
+	// A native stack lands everything up to prToMerge as one atomic operation,
+	// each genuinely merged rather than closed.
+	if sd.nativeMergeStack(ctx, githubInfo, prIndex) != nil {
+		sd.mergeStackNatively(ctx, githubInfo, prIndex, mergeMethod)
+		sd.profiletimer.Step("MergePullRequests::End")
+		return
+	}
+
 	// Update the base of the merging pr to target branch
 	sd.github.UpdatePullRequest(ctx, sd.gitcmd, githubInfo, githubInfo.PullRequests, prToMerge, prToMerge.Commit, nil)
 	sd.profiletimer.Step("MergePullRequests::update pr base")
 
 	// Merge pull request
-	mergeMethod, err := sd.config.MergeMethod()
-	check(err)
 	sd.github.MergePullRequest(ctx, prToMerge, mergeMethod)
 	if sd.config.User.DeleteMergedBranches {
 		sd.gitcmd.DeleteRemoteBranch(ctx, prToMerge.FromBranch)
@@ -557,12 +588,38 @@ func (sd *stackediff) StatusPullRequests(ctx context.Context) {
 		if sd.DetailEnabled {
 			fmt.Fprint(sd.output, header(sd.config))
 		}
+		if stack := sd.stackForStatus(ctx, githubInfo); stack != nil {
+			fmt.Fprintf(sd.output, "stack #%d → %s (%d pull requests)\n",
+				stack.Number, stack.BaseRef, len(stack.LiveNumbers()))
+		}
 		for i := len(githubInfo.PullRequests) - 1; i >= 0; i-- {
 			pr := githubInfo.PullRequests[i]
 			fmt.Fprintf(sd.output, "%s\n", pr.String(sd.config))
 		}
 	}
 	sd.profiletimer.Step("StatusPullRequests::End")
+}
+
+// stackForStatus returns the stack to show above the pull requests. An update
+// already looked it up while reconciling, so only a standalone status fetches.
+func (sd *stackediff) stackForStatus(ctx context.Context, info *github.GitHubInfo) *github.Stack {
+	if !sd.config.Repo.GitHubStack || len(info.PullRequests) < 2 {
+		return nil
+	}
+	if sd.stackLookupDone {
+		return sd.lastStack
+	}
+
+	sd.stackLookupDone = true
+	stacks, err := sd.distinctStacks(ctx, info.PullRequests)
+	if err != nil {
+		sd.warnStack(err)
+		return nil
+	}
+	if len(stacks) == 1 {
+		sd.lastStack = stacks[0]
+	}
+	return sd.lastStack
 }
 
 // SyncStack synchronizes your local stack with remote's
@@ -664,6 +721,252 @@ func commitsReordered(localCommits []git.Commit, pullRequests []*github.PullRequ
 		}
 	}
 	return false
+}
+
+// desiredStack returns the pull requests making up the stack, bottom first. It
+// stops at the first WIP commit, above which the base refs no longer form the
+// unbroken chain GitHub requires.
+func desiredStack(localCommits []git.Commit, pullRequests []*github.PullRequest) []*github.PullRequest {
+	byCommitID := make(map[string]*github.PullRequest, len(pullRequests))
+	for _, pr := range pullRequests {
+		byCommitID[pr.Commit.CommitID] = pr
+	}
+
+	var desired []*github.PullRequest
+	for _, commit := range localCommits {
+		if commit.WIP {
+			break
+		}
+		if pr, ok := byCommitID[commit.CommitID]; ok {
+			desired = append(desired, pr)
+		}
+	}
+	return desired
+}
+
+func pullRequestNumbers(prs []*github.PullRequest) []int {
+	numbers := make([]int, 0, len(prs))
+	for _, pr := range prs {
+		numbers = append(numbers, pr.Number)
+	}
+	return numbers
+}
+
+func isPrefix(prefix []int, numbers []int) bool {
+	if len(prefix) > len(numbers) {
+		return false
+	}
+	for i, n := range prefix {
+		if numbers[i] != n {
+			return false
+		}
+	}
+	return true
+}
+
+// warnStack reports a stack problem once per run. Nothing here is worth
+// failing a run over.
+func (sd *stackediff) warnStack(err error) {
+	if sd.stackWarned {
+		return
+	}
+	sd.stackWarned = true
+	fmt.Fprintf(sd.output, "warning: github stack not updated: %s\n", err)
+}
+
+// distinctStacks returns the stacks the pull requests belong to, first seen
+// order.
+func (sd *stackediff) distinctStacks(ctx context.Context,
+	prs []*github.PullRequest) ([]*github.Stack, error) {
+	found, err := sd.github.GetStacks(ctx, prs)
+	if err != nil {
+		return nil, err
+	}
+
+	var stacks []*github.Stack
+	seen := map[int]bool{}
+	for _, pr := range prs {
+		stack, ok := found[pr.Number]
+		if !ok || seen[stack.Number] {
+			continue
+		}
+		seen[stack.Number] = true
+		stacks = append(stacks, stack)
+	}
+	return stacks, nil
+}
+
+// nativeMergeStack returns the stack that can land everything up to prIndex
+// atomically, or nil to fall back. Merging a pull request that isn't stacked
+// would merge it into the branch below rather than the target branch.
+func (sd *stackediff) nativeMergeStack(ctx context.Context,
+	info *github.GitHubInfo, prIndex int) *github.Stack {
+	if !sd.config.Repo.GitHubStack {
+		return nil
+	}
+	// A merge queue is driven through auto merge, a different thing.
+	if sd.config.Repo.MergeQueue {
+		return nil
+	}
+
+	prs := info.PullRequests[:prIndex+1]
+	if len(prs) < 2 {
+		// A lone pull request already targets the target branch.
+		return nil
+	}
+
+	stacks, err := sd.distinctStacks(ctx, prs)
+	if err != nil {
+		sd.warnStack(err)
+		return nil
+	}
+	if len(stacks) != 1 {
+		return nil
+	}
+	// Everything merged has to sit at the bottom of that stack, in order.
+	if !isPrefix(pullRequestNumbers(prs), stacks[0].LiveNumbers()) {
+		return nil
+	}
+	return stacks[0]
+}
+
+func (sd *stackediff) mergeStackNatively(ctx context.Context, info *github.GitHubInfo,
+	prIndex int, mergeMethod genclient.PullRequestMergeMethod) {
+	prToMerge := info.PullRequests[prIndex]
+
+	result, err := sd.github.MergePullRequestAsync(ctx, prToMerge, mergeMethod)
+	check(err)
+
+	if !result.Merged() {
+		if result.Status == github.MergeStatusEnqueued {
+			// Terminal, but not landed: the queue still has to process them.
+			fmt.Fprintf(sd.output, "queued for merge #%d %s\n", prToMerge.Number, prToMerge.Title)
+			return
+		}
+		message := result.Message
+		if message == "" {
+			message = result.Status
+		}
+		check(fmt.Errorf("unable to merge pull request #%d: %s", prToMerge.Number, message))
+	}
+
+	for i := 0; i <= prIndex; i++ {
+		pr := info.PullRequests[i]
+		pr.Merged = true
+		fmt.Fprintf(sd.output, "%s\n", pr.String(sd.config))
+	}
+
+	// Only once merged: GitHub re-targets the rest of the stack as part of it.
+	if sd.config.User.DeleteMergedBranches {
+		for i := 0; i <= prIndex; i++ {
+			sd.gitcmd.DeleteRemoteBranch(ctx, info.PullRequests[i].FromBranch)
+		}
+	}
+}
+
+// dissolveStack runs before spr rewrites base branches, which GitHub rejects
+// while a pull request is stacked.
+func (sd *stackediff) dissolveStack(ctx context.Context, prs []*github.PullRequest) {
+	if !sd.config.Repo.GitHubStack || len(prs) == 0 {
+		return
+	}
+
+	stacks, err := sd.distinctStacks(ctx, prs)
+	if err != nil {
+		sd.warnStack(err)
+		return
+	}
+	for _, stack := range stacks {
+		if _, err := sd.github.Unstack(ctx, stack); err != nil {
+			sd.warnStack(err)
+		}
+	}
+}
+
+// reconcileStack brings the GitHub stack in line with the local commit stack.
+// Rebuilding mints a new stack number, so it only happens when membership
+// actually diverged.
+func (sd *stackediff) reconcileStack(ctx context.Context, desired []*github.PullRequest) {
+	if !sd.config.Repo.GitHubStack {
+		return
+	}
+
+	sd.stackLookupDone = true
+
+	stacks, err := sd.distinctStacks(ctx, desired)
+	if err != nil {
+		sd.warnStack(err)
+		return
+	}
+	if len(stacks) == 1 {
+		sd.lastStack = stacks[0]
+	}
+
+	// GitHub needs at least two pull requests to form a stack.
+	if len(desired) < 2 {
+		for _, stack := range stacks {
+			if _, err := sd.github.Unstack(ctx, stack); err != nil {
+				sd.warnStack(err)
+			}
+		}
+		sd.lastStack = nil
+		return
+	}
+
+	create := func() {
+		stack, err := sd.github.CreateStack(ctx, desired)
+		if err != nil {
+			sd.warnStack(err)
+			sd.lastStack = nil
+			return
+		}
+		sd.lastStack = stack
+	}
+
+	if len(stacks) == 0 {
+		create()
+		return
+	}
+
+	// Can't be repaired in place: a pull request belongs to one stack only.
+	if len(stacks) > 1 {
+		for _, stack := range stacks {
+			if _, err := sd.github.Unstack(ctx, stack); err != nil {
+				sd.warnStack(err)
+				return
+			}
+		}
+		create()
+		return
+	}
+
+	existing := stacks[0]
+	live := existing.LiveNumbers()
+	want := pullRequestNumbers(desired)
+
+	switch {
+	case isPrefix(want, live) && len(want) == len(live):
+
+	case isPrefix(live, want):
+		// New pull requests on top; append just those.
+		updated, err := sd.github.AddToStack(ctx, existing, desired[len(live):])
+		if err != nil {
+			sd.warnStack(err)
+			break
+		}
+		sd.lastStack = updated
+
+	case isPrefix(want, live):
+		// The run only touched part of the stack; the rest is still chained.
+
+	default:
+		// Reordered or a member went away; membership can't be rewritten.
+		if _, err := sd.github.Unstack(ctx, existing); err != nil {
+			sd.warnStack(err)
+			return
+		}
+		create()
+	}
 }
 
 func sortPullRequestsByLocalCommitOrder(pullRequests []*github.PullRequest, localCommits []git.Commit) []*github.PullRequest {

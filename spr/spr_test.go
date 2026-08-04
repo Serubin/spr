@@ -28,6 +28,8 @@ func makeTestObjects(t *testing.T, synchronized bool) (
 	cfg.Repo.GitHubBranch = "master"
 	cfg.Repo.MergeMethod = "rebase"
 	cfg.User.BranchPrefix = "spr"
+	// Native stacks have their own tests, which opt in.
+	cfg.Repo.GitHubStack = false
 	gitmock = mockgit.NewMockGit(t)
 	githubmock = mockclient.NewMockClient(t)
 	githubmock.Info = &github.GitHubInfo{
