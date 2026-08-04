@@ -767,6 +767,87 @@ func testSPRReorderCommit(t *testing.T, sync bool) {
 	})
 }
 
+func TestSPRReorderCommitWithCount(t *testing.T) {
+	testSPRReorderCommitWithCount(t, true)
+	testSPRReorderCommitWithCount(t, false)
+}
+
+// A reorder retargets every pull request, but --count truncates the update
+// queue. Anything beyond it must still be re-parented.
+func testSPRReorderCommitWithCount(t *testing.T, sync bool) {
+	t.Run(fmt.Sprintf("Sync: %v", sync), func(t *testing.T) {
+		s, gitmock, githubmock, _, output := makeTestObjects(t, sync)
+		ctx := context.Background()
+
+		c1 := git.Commit{
+			CommitID:   "00000001",
+			CommitHash: "c100000000000000000000000000000000000000",
+			Subject:    "test commit 1",
+		}
+		c2 := git.Commit{
+			CommitID:   "00000002",
+			CommitHash: "c200000000000000000000000000000000000000",
+			Subject:    "test commit 2",
+		}
+		c3 := git.Commit{
+			CommitID:   "00000003",
+			CommitHash: "c300000000000000000000000000000000000000",
+			Subject:    "test commit 3",
+		}
+		c4 := git.Commit{
+			CommitID:   "00000004",
+			CommitHash: "c400000000000000000000000000000000000000",
+			Subject:    "test commit 4",
+		}
+
+		// 'git spr update' :: UpdatePullRequest :: commits=[c1, c2, c3, c4]
+		githubmock.ExpectGetInfo()
+		gitmock.ExpectFetch()
+		gitmock.ExpectLogAndRespond([]*git.Commit{&c4, &c3, &c2, &c1})
+		gitmock.ExpectPushCommits([]*git.Commit{&c1, &c2, &c3, &c4})
+		githubmock.ExpectCreatePullRequest(c1, nil)
+		githubmock.ExpectCreatePullRequest(c2, &c1)
+		githubmock.ExpectCreatePullRequest(c3, &c2)
+		githubmock.ExpectCreatePullRequest(c4, &c3)
+		githubmock.ExpectUpdatePullRequest(c1, nil)
+		githubmock.ExpectUpdatePullRequest(c2, &c1)
+		githubmock.ExpectUpdatePullRequest(c3, &c2)
+		githubmock.ExpectUpdatePullRequest(c4, &c3)
+		githubmock.ExpectGetInfo()
+		s.UpdatePullRequests(ctx, nil, nil)
+		gitmock.ExpectationsMet()
+		githubmock.ExpectationsMet()
+		output.Reset()
+
+		// 'git spr update --count 2' :: commits reordered to [c2, c4, c1, c3]
+		githubmock.ExpectGetInfo()
+		gitmock.ExpectFetch()
+		gitmock.ExpectLogAndRespond([]*git.Commit{&c3, &c1, &c4, &c2})
+		githubmock.ExpectUpdatePullRequest(c1, nil)
+		githubmock.ExpectUpdatePullRequest(c2, nil)
+		githubmock.ExpectUpdatePullRequest(c3, nil)
+		githubmock.ExpectUpdatePullRequest(c4, nil)
+		c1.CommitHash = "c101000000000000000000000000000000000000"
+		c2.CommitHash = "c201000000000000000000000000000000000000"
+		c3.CommitHash = "c301000000000000000000000000000000000000"
+		c4.CommitHash = "c401000000000000000000000000000000000000"
+		gitmock.ExpectPushCommits([]*git.Commit{&c2, &c4, &c1, &c3})
+		// the update queue stops after two commits
+		githubmock.ExpectUpdatePullRequest(c2, nil)
+		githubmock.ExpectUpdatePullRequest(c4, &c2)
+		// the remainder must still be re-parented
+		githubmock.ExpectUpdatePullRequest(c1, &c4)
+		githubmock.ExpectUpdatePullRequest(c3, &c1)
+		githubmock.ExpectGetInfo()
+		count := uint(2)
+		s.UpdatePullRequests(ctx, nil, &count)
+		fmt.Printf("OUT: %s\n", output.String())
+		gitmock.ExpectationsMet()
+		githubmock.ExpectationsMet()
+		output.Reset()
+	})
+}
+
 func TestSPRDeleteCommit(t *testing.T) {
 	testSPRDeleteCommit(t, true)
 	testSPRDeleteCommit(t, false)
