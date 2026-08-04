@@ -154,37 +154,41 @@ func NewGitHubClient(ctx context.Context, config *config.Config) *client {
 	)
 	tc := oauth2.NewClient(ctx, ts)
 
-	var api genclient.Client
-	var endpoint string
-	if strings.HasSuffix(config.Repo.GitHubHost, "github.com") {
-		endpoint = "https://api.github.com/graphql"
-	} else {
-		var scheme, host string
-		gitHubRemoteUrl, err := url.Parse(config.Repo.GitHubHost)
-		check(err)
-		if gitHubRemoteUrl.Host == "" {
-			host = config.Repo.GitHubHost
-			scheme = "https"
-		} else {
-			host = gitHubRemoteUrl.Host
-			scheme = gitHubRemoteUrl.Scheme
-		}
-		endpoint = fmt.Sprintf("%s://%s/api/graphql", scheme, host)
-	}
-	api = genclient.NewClient(endpoint, tc)
+	graphqlEndpoint, restBaseURL := apiEndpoints(config.Repo.GitHubHost)
+	api := genclient.NewClient(graphqlEndpoint, tc)
 	return &client{
 		config:          config,
 		api:             api,
-		graphqlEndpoint: endpoint,
+		graphqlEndpoint: graphqlEndpoint,
+		restBaseURL:     restBaseURL,
 		httpClient:      tc,
 	}
+}
+
+// apiEndpoints returns the GraphQL endpoint and REST base url for a GitHub
+// host, which may or may not carry a scheme.
+func apiEndpoints(githubHost string) (graphqlEndpoint string, restBaseURL string) {
+	if strings.HasSuffix(githubHost, "github.com") {
+		return "https://api.github.com/graphql", "https://api.github.com"
+	}
+
+	scheme, host := "https", githubHost
+	if parsed, err := url.Parse(githubHost); err == nil && parsed.Host != "" {
+		scheme, host = parsed.Scheme, parsed.Host
+	}
+	return fmt.Sprintf("%s://%s/api/graphql", scheme, host),
+		fmt.Sprintf("%s://%s/api/v3", scheme, host)
 }
 
 type client struct {
 	config          *config.Config
 	api             genclient.Client
 	graphqlEndpoint string
+	restBaseURL     string
 	httpClient      *http.Client
+
+	// stacksUnavailable latches so spr warns once, not on every call.
+	stacksUnavailable bool
 }
 
 func (c *client) GetInfo(ctx context.Context, gitcmd git.GitInterface) *github.GitHubInfo {

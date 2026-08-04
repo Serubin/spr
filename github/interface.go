@@ -31,6 +31,25 @@ type GitHubInterface interface {
 
 	// ClosePullRequest closes the given pull request
 	ClosePullRequest(ctx context.Context, pr *PullRequest)
+
+	// GetStacks returns the stack each pull request belongs to, keyed by pull
+	// request number
+	GetStacks(ctx context.Context, prs []*PullRequest) (map[int]*Stack, error)
+
+	// CreateStack registers the pull requests, ordered bottom first, as a stack
+	CreateStack(ctx context.Context, prs []*PullRequest) (*Stack, error)
+
+	// AddToStack appends pull requests to the top of an existing stack
+	AddToStack(ctx context.Context, stack *Stack, prs []*PullRequest) (*Stack, error)
+
+	// Unstack removes every unmerged pull request from the stack, returning
+	// what's left, or nil when it was dissolved
+	Unstack(ctx context.Context, stack *Stack) (*Stack, error)
+
+	// MergePullRequestAsync merges the pull request and, when it is stacked,
+	// every pull request below it
+	MergePullRequestAsync(ctx context.Context, pr *PullRequest,
+		mergeMethod genclient.PullRequestMergeMethod) (*MergeResult, error)
 }
 
 type GitHubInfo struct {

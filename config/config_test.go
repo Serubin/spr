@@ -35,6 +35,7 @@ func TestDefaultConfig(t *testing.T) {
 			PRTemplateInsertStart: "",
 			PRTemplateInsertEnd:   "",
 			ShowPrTitlesInStack:   false,
+			GitHubStack:           true,
 		},
 		User: &UserConfig{
 			ShowPRLink:       true,
