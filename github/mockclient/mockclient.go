@@ -25,12 +25,32 @@ func NewMockClient(t *testing.T) *MockClient {
 	}
 }
 
+const MockStackNumber = 42
+
 type MockClient struct {
 	assert       *require.Assertions
 	Info         *github.GitHubInfo
 	expect       []expectation
 	expectMutex  sync.Mutex
 	Synchronized bool // When true code is executed without goroutines. Allows test to be deterministic
+
+	// SequentialPRNumbers hands out increasing numbers instead of numbering
+	// every pull request 1. The stack tests opt in; the rest assert on the 1.
+	SequentialPRNumbers bool
+	lastPRNumber        int
+
+	// Programmed return values, popped in call order. The stack operations run
+	// serially, so a FIFO stays deterministic even in unsynchronized mode.
+	responseMutex  sync.Mutex
+	stackResponses []stackResponse
+	mergeResponses []*github.MergeResult
+	unstackErrors  []error
+	updateErrors   map[string]error
+}
+
+type stackResponse struct {
+	stack *github.Stack
+	err   error
 }
 
 func (c *MockClient) GetInfo(ctx context.Context, gitcmd git.GitInterface) *github.GitHubInfo {
@@ -64,11 +84,18 @@ func (c *MockClient) CreatePullRequest(ctx context.Context, gitcmd git.GitInterf
 		prev:   prevCommit,
 	})
 
-	// TODO - don't hardcode ID and Number
 	// TODO - set FromBranch and ToBranch correctly
+	id, number := "001", 1
+	if c.SequentialPRNumbers {
+		c.responseMutex.Lock()
+		c.lastPRNumber++
+		number = c.lastPRNumber
+		c.responseMutex.Unlock()
+		id = fmt.Sprintf("%03d", number)
+	}
 	return &github.PullRequest{
-		ID:         "001",
-		Number:     1,
+		ID:         id,
+		Number:     number,
 		FromBranch: "from_branch",
 		ToBranch:   "to_branch",
 		Commit:     commit,
@@ -82,12 +109,51 @@ func (c *MockClient) CreatePullRequest(ctx context.Context, gitcmd git.GitInterf
 	}
 }
 
-func (c *MockClient) UpdatePullRequest(ctx context.Context, gitcmd git.GitInterface, info *github.GitHubInfo, pullRequests []*github.PullRequest, pr *github.PullRequest, commit git.Commit, prevCommit *git.Commit) {
+func (c *MockClient) UpdatePullRequest(ctx context.Context, gitcmd git.GitInterface, info *github.GitHubInfo, pullRequests []*github.PullRequest, pr *github.PullRequest, commit git.Commit, prevCommit *git.Commit) error {
 	fmt.Printf("HUB: UpdatePullRequest\n")
 	c.verifyExpectation(expectation{
 		op:     updatePullRequestOP,
 		commit: commit,
 		prev:   prevCommit,
+	})
+	return c.updateError(commit.CommitID)
+}
+
+func (c *MockClient) UpdatePullRequestBase(ctx context.Context, pr *github.PullRequest, prevCommit *git.Commit) error {
+	fmt.Printf("HUB: UpdatePullRequestBase\n")
+	c.verifyExpectation(expectation{
+		op:     updatePullRequestBaseOP,
+		commit: pr.Commit,
+		prev:   prevCommit,
+	})
+	return c.updateError(pr.Commit.CommitID)
+}
+
+// FailUpdates makes every update of the commit's pull request return err, the
+// way GitHub refuses a base change on a stacked pull request.
+func (c *MockClient) FailUpdates(commitID string, err error) {
+	c.responseMutex.Lock()
+	defer c.responseMutex.Unlock()
+	if c.updateErrors == nil {
+		c.updateErrors = map[string]error{}
+	}
+	c.updateErrors[commitID] = err
+}
+
+func (c *MockClient) updateError(commitID string) error {
+	c.responseMutex.Lock()
+	defer c.responseMutex.Unlock()
+	return c.updateErrors[commitID]
+}
+
+func (c *MockClient) ExpectUpdatePullRequestBase(commit git.Commit, prev *git.Commit) {
+	c.expectMutex.Lock()
+	defer c.expectMutex.Unlock()
+
+	c.expect = append(c.expect, expectation{
+		op:     updatePullRequestBaseOP,
+		commit: commit,
+		prev:   prev,
 	})
 }
 
@@ -228,6 +294,195 @@ func (c *MockClient) verifyExpectation(actual expectation) {
 	}
 }
 
+func commitsOf(prs []*github.PullRequest) []git.Commit {
+	var commits []git.Commit
+	for _, pr := range prs {
+		commits = append(commits, pr.Commit)
+	}
+	return commits
+}
+
+func (c *MockClient) GetStacks(ctx context.Context,
+	prs []*github.PullRequest) (map[int]*github.Stack, error) {
+	fmt.Printf("HUB: GetStacks\n")
+	c.verifyExpectation(expectation{
+		op:      getStacksOP,
+		commits: commitsOf(prs),
+	})
+
+	stack, err := c.nextStackResponse()
+	if err != nil {
+		return nil, err
+	}
+	found := map[int]*github.Stack{}
+	if stack != nil {
+		for _, entry := range stack.Entries {
+			found[entry.Number] = stack
+		}
+	}
+	return found, nil
+}
+
+func (c *MockClient) CreateStack(ctx context.Context,
+	prs []*github.PullRequest) (*github.Stack, error) {
+	fmt.Printf("HUB: CreateStack\n")
+	c.verifyExpectation(expectation{
+		op:      createStackOP,
+		commits: commitsOf(prs),
+	})
+	return c.synthesizeStack(prs), nil
+}
+
+func (c *MockClient) AddToStack(ctx context.Context, stack *github.Stack,
+	prs []*github.PullRequest) (*github.Stack, error) {
+	fmt.Printf("HUB: AddToStack\n")
+	c.verifyExpectation(expectation{
+		op:          addToStackOP,
+		stackNumber: stack.Number,
+		commits:     commitsOf(prs),
+	})
+
+	added := c.synthesizeStack(prs)
+	updated := &github.Stack{
+		Number:  stack.Number,
+		BaseRef: stack.BaseRef,
+		Open:    true,
+		Entries: append(append([]github.StackEntry{}, stack.Entries...), added.Entries...),
+	}
+	return updated, nil
+}
+
+func (c *MockClient) Unstack(ctx context.Context, stack *github.Stack) (*github.Stack, error) {
+	fmt.Printf("HUB: Unstack\n")
+	c.verifyExpectation(expectation{
+		op:          unstackOP,
+		stackNumber: stack.Number,
+	})
+
+	c.responseMutex.Lock()
+	defer c.responseMutex.Unlock()
+	if len(c.unstackErrors) > 0 {
+		err := c.unstackErrors[0]
+		c.unstackErrors = c.unstackErrors[1:]
+		return nil, err
+	}
+	return nil, nil
+}
+
+func (c *MockClient) MergePullRequestAsync(ctx context.Context, pr *github.PullRequest,
+	mergeMethod genclient.PullRequestMergeMethod) (*github.MergeResult, error) {
+	fmt.Printf("HUB: MergePullRequestAsync, method=%q\n", mergeMethod)
+	c.verifyExpectation(expectation{
+		op:          mergePullRequestAsyncOP,
+		commit:      pr.Commit,
+		mergeMethod: mergeMethod,
+	})
+
+	if result := c.nextMergeResponse(); result != nil {
+		return result, nil
+	}
+	return &github.MergeResult{Status: github.MergeStatusMerged, Message: "merged"}, nil
+}
+
+func (c *MockClient) synthesizeStack(prs []*github.PullRequest) *github.Stack {
+	stack := &github.Stack{Number: MockStackNumber, BaseRef: "master", Open: true}
+	for _, pr := range prs {
+		stack.Entries = append(stack.Entries, github.StackEntry{
+			Number:  pr.Number,
+			State:   "open",
+			HeadRef: pr.FromBranch,
+		})
+	}
+	return stack
+}
+
+func (c *MockClient) nextStackResponse() (*github.Stack, error) {
+	c.responseMutex.Lock()
+	defer c.responseMutex.Unlock()
+	if len(c.stackResponses) == 0 {
+		return nil, nil
+	}
+	response := c.stackResponses[0]
+	c.stackResponses = c.stackResponses[1:]
+	return response.stack, response.err
+}
+
+func (c *MockClient) nextMergeResponse() *github.MergeResult {
+	c.responseMutex.Lock()
+	defer c.responseMutex.Unlock()
+	if len(c.mergeResponses) == 0 {
+		return nil
+	}
+	result := c.mergeResponses[0]
+	c.mergeResponses = c.mergeResponses[1:]
+	return result
+}
+
+// ExpectGetStacks responds with stack, which may be nil to mean "not stacked".
+func (c *MockClient) ExpectGetStacks(commits []git.Commit, stack *github.Stack) {
+	c.expect = append(c.expect, expectation{
+		op:      getStacksOP,
+		commits: commits,
+	})
+	c.responseMutex.Lock()
+	defer c.responseMutex.Unlock()
+	c.stackResponses = append(c.stackResponses, stackResponse{stack: stack})
+}
+
+// ExpectGetStacksAndFail stands in for a repository without stacks.
+func (c *MockClient) ExpectGetStacksAndFail(commits []git.Commit, err error) {
+	c.expect = append(c.expect, expectation{
+		op:      getStacksOP,
+		commits: commits,
+	})
+	c.responseMutex.Lock()
+	defer c.responseMutex.Unlock()
+	c.stackResponses = append(c.stackResponses, stackResponse{err: err})
+}
+
+func (c *MockClient) ExpectCreateStack(commits []git.Commit) {
+	c.expect = append(c.expect, expectation{
+		op:      createStackOP,
+		commits: commits,
+	})
+}
+
+func (c *MockClient) ExpectAddToStack(stackNumber int, commits []git.Commit) {
+	c.expect = append(c.expect, expectation{
+		op:          addToStackOP,
+		stackNumber: stackNumber,
+		commits:     commits,
+	})
+}
+
+func (c *MockClient) ExpectUnstack(stackNumber int) {
+	c.ExpectUnstackAndFail(stackNumber, nil)
+}
+
+// ExpectUnstackAndFail expects an unstack that returns err; nil succeeds.
+func (c *MockClient) ExpectUnstackAndFail(stackNumber int, err error) {
+	c.expect = append(c.expect, expectation{
+		op:          unstackOP,
+		stackNumber: stackNumber,
+	})
+	c.responseMutex.Lock()
+	defer c.responseMutex.Unlock()
+	c.unstackErrors = append(c.unstackErrors, err)
+}
+
+// ExpectMergePullRequestAsync expects a native stack merge; nil result succeeds.
+func (c *MockClient) ExpectMergePullRequestAsync(commit git.Commit,
+	mergeMethod genclient.PullRequestMergeMethod, result *github.MergeResult) {
+	c.expect = append(c.expect, expectation{
+		op:          mergePullRequestAsyncOP,
+		commit:      commit,
+		mergeMethod: mergeMethod,
+	})
+	c.responseMutex.Lock()
+	defer c.responseMutex.Unlock()
+	c.mergeResponses = append(c.mergeResponses, result)
+}
+
 func (c *MockClient) ExpectationsMet() {
 	c.expectMutex.Lock()
 	defer c.expectMutex.Unlock()
@@ -243,14 +498,20 @@ func (c *MockClient) ExpectationsMet() {
 type operation string
 
 const (
-	getInfoOP            operation = "GetInfo"
-	getAssignableUsersOP operation = "GetAssignableUsers"
-	createPullRequestOP  operation = "CreatePullRequest"
-	updatePullRequestOP  operation = "UpdatePullRequest"
-	addReviewersOP       operation = "AddReviewers"
-	commentPullRequestOP operation = "CommentPullRequest"
-	mergePullRequestOP   operation = "MergePullRequest"
-	closePullRequestOP   operation = "ClosePullRequest"
+	getInfoOP               operation = "GetInfo"
+	getAssignableUsersOP    operation = "GetAssignableUsers"
+	createPullRequestOP     operation = "CreatePullRequest"
+	updatePullRequestOP     operation = "UpdatePullRequest"
+	updatePullRequestBaseOP operation = "UpdatePullRequestBase"
+	addReviewersOP          operation = "AddReviewers"
+	commentPullRequestOP    operation = "CommentPullRequest"
+	mergePullRequestOP      operation = "MergePullRequest"
+	closePullRequestOP      operation = "ClosePullRequest"
+	getStacksOP             operation = "GetStacks"
+	createStackOP           operation = "CreateStack"
+	addToStackOP            operation = "AddToStack"
+	unstackOP               operation = "Unstack"
+	mergePullRequestAsyncOP operation = "MergePullRequestAsync"
 )
 
 type expectation struct {
@@ -259,4 +520,8 @@ type expectation struct {
 	prev        *git.Commit
 	mergeMethod genclient.PullRequestMergeMethod
 	userIDs     []string
+	// Build by appending to a nil slice: DeepEqual treats nil and empty as
+	// different, so both sides have to agree on the empty case.
+	commits     []git.Commit
+	stackNumber int
 }

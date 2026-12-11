@@ -154,37 +154,46 @@ func NewGitHubClient(ctx context.Context, config *config.Config) *client {
 	)
 	tc := oauth2.NewClient(ctx, ts)
 
-	var api genclient.Client
-	var endpoint string
-	if strings.HasSuffix(config.Repo.GitHubHost, "github.com") {
-		endpoint = "https://api.github.com/graphql"
-	} else {
-		var scheme, host string
-		gitHubRemoteUrl, err := url.Parse(config.Repo.GitHubHost)
-		check(err)
-		if gitHubRemoteUrl.Host == "" {
-			host = config.Repo.GitHubHost
-			scheme = "https"
-		} else {
-			host = gitHubRemoteUrl.Host
-			scheme = gitHubRemoteUrl.Scheme
-		}
-		endpoint = fmt.Sprintf("%s://%s/api/graphql", scheme, host)
-	}
-	api = genclient.NewClient(endpoint, tc)
+	graphqlEndpoint, restBaseURL := apiEndpoints(config.Repo.GitHubHost)
+	api := genclient.NewClient(graphqlEndpoint, tc)
 	return &client{
 		config:          config,
 		api:             api,
-		graphqlEndpoint: endpoint,
+		graphqlEndpoint: graphqlEndpoint,
+		restBaseURL:     restBaseURL,
 		httpClient:      tc,
 	}
+}
+
+// apiEndpoints returns the GraphQL endpoint and REST base url for a GitHub
+// host, which may or may not carry a scheme.
+func apiEndpoints(githubHost string) (graphqlEndpoint string, restBaseURL string) {
+	if strings.HasSuffix(githubHost, "github.com") {
+		return "https://api.github.com/graphql", "https://api.github.com"
+	}
+
+	scheme, host := "https", githubHost
+	if parsed, err := url.Parse(githubHost); err == nil && parsed.Host != "" {
+		scheme, host = parsed.Scheme, parsed.Host
+	}
+	// GHE.com data residency serves its API from an api. subdomain, not /api/v3.
+	if strings.HasSuffix(host, ".ghe.com") {
+		api := fmt.Sprintf("%s://api.%s", scheme, host)
+		return api + "/graphql", api
+	}
+	return fmt.Sprintf("%s://%s/api/graphql", scheme, host),
+		fmt.Sprintf("%s://%s/api/v3", scheme, host)
 }
 
 type client struct {
 	config          *config.Config
 	api             genclient.Client
 	graphqlEndpoint string
+	restBaseURL     string
 	httpClient      *http.Client
+
+	// stacksUnavailable latches so spr warns once, not on every call.
+	stacksUnavailable bool
 }
 
 func (c *client) GetInfo(ctx context.Context, gitcmd git.GitInterface) *github.GitHubInfo {
@@ -460,12 +469,9 @@ func (c *client) CreatePullRequest(ctx context.Context, gitcmd git.GitInterface,
 
 func (c *client) UpdatePullRequest(ctx context.Context, gitcmd git.GitInterface,
 	info *github.GitHubInfo, pullRequests []*github.PullRequest, pr *github.PullRequest,
-	commit git.Commit, prevCommit *git.Commit) {
+	commit git.Commit, prevCommit *git.Commit) error {
 
-	baseRefName := c.config.Repo.GitHubBranch
-	if prevCommit != nil {
-		baseRefName = git.BranchNameFromCommit(c.config, *prevCommit)
-	}
+	baseRefName := c.baseRefName(prevCommit)
 
 	log.Debug().Interface("Commit", commit).
 		Str("FromBranch", pr.FromBranch).Str("ToBranch", baseRefName).
@@ -487,7 +493,7 @@ func (c *client) UpdatePullRequest(ctx context.Context, gitcmd git.GitInterface,
 		if c.config.User.LogGitHubCalls {
 			fmt.Printf("> github update %d : %s (skipped, no changes)\n", pr.Number, pr.Title)
 		}
-		return
+		return nil
 	}
 
 	if c.config.User.LogGitHubCalls {
@@ -511,13 +517,51 @@ func (c *client) UpdatePullRequest(ctx context.Context, gitcmd git.GitInterface,
 	_, err := c.api.UpdatePullRequest(ctx, input)
 
 	if err != nil {
-		log.Fatal().
+		// Don't exit: dying midway through a reorder leaves part of the stack
+		// on the target branch with no way back except a manual fixup.
+		log.Error().
 			Str("id", pr.ID).
 			Int("number", pr.Number).
 			Str("title", pr.Title).
 			Err(err).
 			Msg("pull request update failed")
+		return fmt.Errorf("updating pull request #%d: %w", pr.Number, err)
 	}
+
+	// Record the base so a second update in the same run compares against the
+	// live state. Title and body are left alone: other updates read them concurrently.
+	if !pr.InQueue {
+		pr.ToBranch = baseRefName
+	}
+	return nil
+}
+
+func (c *client) UpdatePullRequestBase(ctx context.Context, pr *github.PullRequest,
+	prevCommit *git.Commit) error {
+	baseRefName := c.baseRefName(prevCommit)
+	if pr.InQueue || baseRefName == pr.ToBranch {
+		return nil
+	}
+
+	if c.config.User.LogGitHubCalls {
+		fmt.Printf("> github update base %d : %s\n", pr.Number, baseRefName)
+	}
+	_, err := c.api.UpdatePullRequest(ctx, genclient.UpdatePullRequestInput{
+		PullRequestId: pr.ID,
+		BaseRefName:   &baseRefName,
+	})
+	if err != nil {
+		return fmt.Errorf("changing the base of pull request #%d to %s: %w", pr.Number, baseRefName, err)
+	}
+	pr.ToBranch = baseRefName
+	return nil
+}
+
+func (c *client) baseRefName(prevCommit *git.Commit) string {
+	if prevCommit == nil {
+		return c.config.Repo.GitHubBranch
+	}
+	return git.BranchNameFromCommit(c.config, *prevCommit)
 }
 
 // AddReviewers adds reviewers to the provided pull request using the requestReviews() API call. It

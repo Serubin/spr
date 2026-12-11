@@ -142,14 +142,14 @@ func (t *CustomTemplatizer) formatBody(commit git.Commit, stack []*github.PullRe
 		return fmt.Sprintf(
 			"**Stack**:\n%s\n%s",
 			template.FormatStackMarkdown(commit, stack, t.repoConfig.ShowPrTitlesInStack),
-			template.ManualMergeNotice(),
+			template.ManualMergeNotice(t.repoConfig.GitHubStack),
 		)
 	}
 
 	return fmt.Sprintf("%s\n\n---\n\n**Stack**:\n%s\n%s",
 		commit.Body,
 		template.FormatStackMarkdown(commit, stack, t.repoConfig.ShowPrTitlesInStack),
-		template.ManualMergeNotice(),
+		template.ManualMergeNotice(t.repoConfig.GitHubStack),
 	)
 }
 

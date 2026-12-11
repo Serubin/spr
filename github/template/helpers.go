@@ -16,7 +16,15 @@ func AddManualMergeNotice(body string) string {
 }
 */
 
-func ManualMergeNotice() string {
+// ManualMergeNotice is the footer added to every pull request body. Merging
+// from the UI only confuses spr when GitHub doesn't know about the stack.
+func ManualMergeNotice(githubStack bool) string {
+	// The footer is rendered before the stack exists, and the stack may never form.
+	if githubStack {
+		return "⚠️ *Part of a stack created by [spr](https://github.com/ejoffe/spr). " +
+			"Merge with `git spr merge`, or with **Merge stack** when GitHub shows this pull request in a stack - " +
+			"merging from the UI otherwise may have unexpected results.*"
+	}
 	return "⚠️ *Part of a stack created by [spr](https://github.com/ejoffe/spr). " +
 		"Do not merge manually using the UI - doing so may have unexpected results.*"
 }

@@ -13,14 +13,14 @@ import (
 func PRTemplatizer(c *config.Config, gitcmd git.GitInterface) template.PRTemplatizer {
 	switch c.Repo.PRTemplateType {
 	case "stack":
-		return template_stack.NewStackTemplatizer(c.Repo.ShowPrTitlesInStack)
+		return template_stack.NewStackTemplatizer(c.Repo.ShowPrTitlesInStack, c.Repo.GitHubStack)
 	case "basic":
-		return template_basic.NewBasicTemplatizer()
+		return template_basic.NewBasicTemplatizer(c.Repo.GitHubStack)
 	case "why_what":
-		return template_why_what.NewWhyWhatTemplatizer()
+		return template_why_what.NewWhyWhatTemplatizer(c.Repo.GitHubStack)
 	case "custom":
 		return template_custom.NewCustomTemplatizer(c.Repo, gitcmd)
 	default:
-		return template_basic.NewBasicTemplatizer()
+		return template_basic.NewBasicTemplatizer(c.Repo.GitHubStack)
 	}
 }

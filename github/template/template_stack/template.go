@@ -8,10 +8,11 @@ import (
 
 type StackTemplatizer struct {
 	showPrTitlesInStack bool
+	githubStack         bool
 }
 
-func NewStackTemplatizer(showPrTitlesInStack bool) *StackTemplatizer {
-	return &StackTemplatizer{showPrTitlesInStack: showPrTitlesInStack}
+func NewStackTemplatizer(showPrTitlesInStack bool, githubStack bool) *StackTemplatizer {
+	return &StackTemplatizer{showPrTitlesInStack: showPrTitlesInStack, githubStack: githubStack}
 }
 
 func (t *StackTemplatizer) Title(info *github.GitHubInfo, commit git.Commit) string {
@@ -27,6 +28,6 @@ func (t *StackTemplatizer) Body(info *github.GitHubInfo, commit git.Commit, pr *
 	body += "**Stack**:\n"
 	body += template.FormatStackMarkdown(commit, info.PullRequests, t.showPrTitlesInStack)
 	body += "---\n"
-	body += template.ManualMergeNotice()
+	body += template.ManualMergeNotice(t.githubStack)
 	return body
 }
