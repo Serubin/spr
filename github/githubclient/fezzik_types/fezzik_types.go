@@ -27,11 +27,22 @@ const (
 )
 
 type PullRequestConnection struct {
-	Nodes *PullRequestsViewerPullRequestsNodes
+	PageInfo PageInfo
+	Nodes    *PullRequestsViewerPullRequestsNodes
+}
+
+type PageInfo struct {
+	HasNextPage bool
+	EndCursor   *string
+}
+
+type Actor struct {
+	Login string
 }
 
 type PullRequestsViewerPullRequestsNodes []*struct {
 	Id              string
+	Author          *Actor
 	Number          int
 	Title           string
 	Body            string
