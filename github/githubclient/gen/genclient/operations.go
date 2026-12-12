@@ -10,12 +10,12 @@ import (
 )
 
 type PullRequestsViewer struct {
-	Login        string
-	PullRequests fezzik_types.PullRequestConnection
+	Login string
 }
 
 type PullRequestsRepository struct {
-	Id string
+	Id           string
+	PullRequests fezzik_types.PullRequestConnection
 }
 
 // PullRequestsResponse response type for PullRequests
@@ -28,15 +28,26 @@ type PullRequestsResponse struct {
 func (c *gqlclient) PullRequests(ctx context.Context,
 	repoOwner string,
 	repoName string,
+	cursor *string,
 ) (*PullRequestsResponse, error) {
 
 	var pullRequestsOperation string = `
-	query PullRequests ($repo_owner: String!, $repo_name: String!) {
+	query PullRequests ($repo_owner: String!, $repo_name: String!, $cursor: String) {
 	viewer {
 		login
-		pullRequests(first: 100, states: [OPEN]) {
+	}
+	repository(owner: $repo_owner, name: $repo_name) {
+		id
+		pullRequests(first: 100, after: $cursor, states: [OPEN]) {
+			pageInfo {
+				hasNextPage
+				endCursor
+			}
 			nodes {
 				id
+				author {
+					login
+				}
 				number
 				title
 				body
@@ -62,9 +73,6 @@ func (c *gqlclient) PullRequests(ctx context.Context,
 			}
 		}
 	}
-	repository(owner: $repo_owner, name: $repo_name) {
-		id
-	}
 }
 `
 
@@ -74,6 +82,7 @@ func (c *gqlclient) PullRequests(ctx context.Context,
 		Variables: map[string]interface{}{
 			"repo_owner": repoOwner,
 			"repo_name":  repoName,
+			"cursor":     cursor,
 		},
 	}
 
@@ -99,12 +108,12 @@ func (c *gqlclient) PullRequests(ctx context.Context,
 }
 
 type PullRequestsWithMergeQueueViewer struct {
-	Login        string
-	PullRequests fezzik_types.PullRequestConnection
+	Login string
 }
 
 type PullRequestsWithMergeQueueRepository struct {
-	Id string
+	Id           string
+	PullRequests fezzik_types.PullRequestConnection
 }
 
 // PullRequestsWithMergeQueueResponse response type for PullRequestsWithMergeQueue
@@ -113,19 +122,30 @@ type PullRequestsWithMergeQueueResponse struct {
 	Repository *PullRequestsWithMergeQueueRepository
 }
 
-// PullRequestsWithMergeQueue from github/githubclient/queries.graphql:40
+// PullRequestsWithMergeQueue from github/githubclient/queries.graphql:48
 func (c *gqlclient) PullRequestsWithMergeQueue(ctx context.Context,
 	repoOwner string,
 	repoName string,
+	cursor *string,
 ) (*PullRequestsWithMergeQueueResponse, error) {
 
 	var pullRequestsWithMergeQueueOperation string = `
-	query PullRequestsWithMergeQueue ($repo_owner: String!, $repo_name: String!) {
+	query PullRequestsWithMergeQueue ($repo_owner: String!, $repo_name: String!, $cursor: String) {
 	viewer {
 		login
-		pullRequests(first: 100, states: [OPEN]) {
+	}
+	repository(owner: $repo_owner, name: $repo_name) {
+		id
+		pullRequests(first: 100, after: $cursor, states: [OPEN]) {
+			pageInfo {
+				hasNextPage
+				endCursor
+			}
 			nodes {
 				id
+				author {
+					login
+				}
 				number
 				title
 				body
@@ -154,9 +174,6 @@ func (c *gqlclient) PullRequestsWithMergeQueue(ctx context.Context,
 			}
 		}
 	}
-	repository(owner: $repo_owner, name: $repo_name) {
-		id
-	}
 }
 `
 
@@ -166,6 +183,7 @@ func (c *gqlclient) PullRequestsWithMergeQueue(ctx context.Context,
 		Variables: map[string]interface{}{
 			"repo_owner": repoOwner,
 			"repo_name":  repoName,
+			"cursor":     cursor,
 		},
 	}
 
@@ -196,7 +214,7 @@ type AssignableUsersRepository struct {
 
 type AssignableUsersRepositoryAssignableUsers struct {
 	Nodes    *AssignableUsersRepositoryAssignableUsersNodes
-	PageInfo AssignableUsersRepositoryAssignableUsersPageInfo
+	PageInfo fezzik_types.PageInfo
 }
 
 type AssignableUsersRepositoryAssignableUsersNodes []*struct {
@@ -205,17 +223,12 @@ type AssignableUsersRepositoryAssignableUsersNodes []*struct {
 	Name  *string
 }
 
-type AssignableUsersRepositoryAssignableUsersPageInfo struct {
-	HasNextPage bool
-	EndCursor   *string
-}
-
 // AssignableUsersResponse response type for AssignableUsers
 type AssignableUsersResponse struct {
 	Repository *AssignableUsersRepository
 }
 
-// AssignableUsers from github/githubclient/queries.graphql:82
+// AssignableUsers from github/githubclient/queries.graphql:98
 func (c *gqlclient) AssignableUsers(ctx context.Context,
 	repoOwner string,
 	repoName string,
@@ -286,7 +299,7 @@ type CreatePullRequestResponse struct {
 	CreatePullRequest *CreatePullRequestCreatePullRequest
 }
 
-// CreatePullRequest from github/githubclient/queries.graphql:102
+// CreatePullRequest from github/githubclient/queries.graphql:118
 func (c *gqlclient) CreatePullRequest(ctx context.Context,
 	input CreatePullRequestInput,
 ) (*CreatePullRequestResponse, error) {
@@ -345,7 +358,7 @@ type UpdatePullRequestResponse struct {
 	UpdatePullRequest *UpdatePullRequestUpdatePullRequest
 }
 
-// UpdatePullRequest from github/githubclient/queries.graphql:116
+// UpdatePullRequest from github/githubclient/queries.graphql:132
 func (c *gqlclient) UpdatePullRequest(ctx context.Context,
 	input UpdatePullRequestInput,
 ) (*UpdatePullRequestResponse, error) {
@@ -402,7 +415,7 @@ type AddReviewersResponse struct {
 	RequestReviews *AddReviewersRequestReviews
 }
 
-// AddReviewers from github/githubclient/queries.graphql:128
+// AddReviewers from github/githubclient/queries.graphql:144
 func (c *gqlclient) AddReviewers(ctx context.Context,
 	input RequestReviewsInput,
 ) (*AddReviewersResponse, error) {
@@ -455,7 +468,7 @@ type CommentPullRequestResponse struct {
 	AddComment *CommentPullRequestAddComment
 }
 
-// CommentPullRequest from github/githubclient/queries.graphql:140
+// CommentPullRequest from github/githubclient/queries.graphql:156
 func (c *gqlclient) CommentPullRequest(ctx context.Context,
 	input AddCommentInput,
 ) (*CommentPullRequestResponse, error) {
@@ -510,7 +523,7 @@ type MergePullRequestResponse struct {
 	MergePullRequest *MergePullRequestMergePullRequest
 }
 
-// MergePullRequest from github/githubclient/queries.graphql:150
+// MergePullRequest from github/githubclient/queries.graphql:166
 func (c *gqlclient) MergePullRequest(ctx context.Context,
 	input MergePullRequestInput,
 ) (*MergePullRequestResponse, error) {
@@ -567,7 +580,7 @@ type AutoMergePullRequestResponse struct {
 	EnablePullRequestAutoMerge *AutoMergePullRequestEnablePullRequestAutoMerge
 }
 
-// AutoMergePullRequest from github/githubclient/queries.graphql:162
+// AutoMergePullRequest from github/githubclient/queries.graphql:178
 func (c *gqlclient) AutoMergePullRequest(ctx context.Context,
 	input EnablePullRequestAutoMergeInput,
 ) (*AutoMergePullRequestResponse, error) {
@@ -624,7 +637,7 @@ type ClosePullRequestResponse struct {
 	ClosePullRequest *ClosePullRequestClosePullRequest
 }
 
-// ClosePullRequest from github/githubclient/queries.graphql:174
+// ClosePullRequest from github/githubclient/queries.graphql:190
 func (c *gqlclient) ClosePullRequest(ctx context.Context,
 	input ClosePullRequestInput,
 ) (*ClosePullRequestResponse, error) {
@@ -691,7 +704,7 @@ type StarCheckResponse struct {
 	Viewer StarCheckViewer
 }
 
-// StarCheck from github/githubclient/queries.graphql:186
+// StarCheck from github/githubclient/queries.graphql:202
 func (c *gqlclient) StarCheck(ctx context.Context,
 	after *string,
 ) (*StarCheckResponse, error) {
@@ -750,7 +763,7 @@ type StarGetRepoResponse struct {
 	Repository *StarGetRepoRepository
 }
 
-// StarGetRepo from github/githubclient/queries.graphql:202
+// StarGetRepo from github/githubclient/queries.graphql:218
 func (c *gqlclient) StarGetRepo(ctx context.Context,
 	owner string,
 	name string,
@@ -803,7 +816,7 @@ type StarAddResponse struct {
 	AddStar *StarAddAddStar
 }
 
-// StarAdd from github/githubclient/queries.graphql:211
+// StarAdd from github/githubclient/queries.graphql:227
 func (c *gqlclient) StarAdd(ctx context.Context,
 	input AddStarInput,
 ) (*StarAddResponse, error) {

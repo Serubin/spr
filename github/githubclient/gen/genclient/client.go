@@ -14,68 +14,70 @@ type Client interface {
 	PullRequests(ctx context.Context,
 		repoOwner string,
 		repoName string,
+		cursor *string,
 	) (*PullRequestsResponse, error)
 
-	// PullRequestsWithMergeQueue from github/githubclient/queries.graphql:40
+	// PullRequestsWithMergeQueue from github/githubclient/queries.graphql:48
 	PullRequestsWithMergeQueue(ctx context.Context,
 		repoOwner string,
 		repoName string,
+		cursor *string,
 	) (*PullRequestsWithMergeQueueResponse, error)
 
-	// AssignableUsers from github/githubclient/queries.graphql:82
+	// AssignableUsers from github/githubclient/queries.graphql:98
 	AssignableUsers(ctx context.Context,
 		repoOwner string,
 		repoName string,
 		endCursor *string,
 	) (*AssignableUsersResponse, error)
 
-	// CreatePullRequest from github/githubclient/queries.graphql:102
+	// CreatePullRequest from github/githubclient/queries.graphql:118
 	CreatePullRequest(ctx context.Context,
 		input CreatePullRequestInput,
 	) (*CreatePullRequestResponse, error)
 
-	// UpdatePullRequest from github/githubclient/queries.graphql:116
+	// UpdatePullRequest from github/githubclient/queries.graphql:132
 	UpdatePullRequest(ctx context.Context,
 		input UpdatePullRequestInput,
 	) (*UpdatePullRequestResponse, error)
 
-	// AddReviewers from github/githubclient/queries.graphql:128
+	// AddReviewers from github/githubclient/queries.graphql:144
 	AddReviewers(ctx context.Context,
 		input RequestReviewsInput,
 	) (*AddReviewersResponse, error)
 
-	// CommentPullRequest from github/githubclient/queries.graphql:140
+	// CommentPullRequest from github/githubclient/queries.graphql:156
 	CommentPullRequest(ctx context.Context,
 		input AddCommentInput,
 	) (*CommentPullRequestResponse, error)
 
-	// MergePullRequest from github/githubclient/queries.graphql:150
+	// MergePullRequest from github/githubclient/queries.graphql:166
 	MergePullRequest(ctx context.Context,
 		input MergePullRequestInput,
 	) (*MergePullRequestResponse, error)
 
-	// AutoMergePullRequest from github/githubclient/queries.graphql:162
+	// AutoMergePullRequest from github/githubclient/queries.graphql:178
 	AutoMergePullRequest(ctx context.Context,
 		input EnablePullRequestAutoMergeInput,
 	) (*AutoMergePullRequestResponse, error)
 
-	// ClosePullRequest from github/githubclient/queries.graphql:174
+	// ClosePullRequest from github/githubclient/queries.graphql:190
 	ClosePullRequest(ctx context.Context,
 		input ClosePullRequestInput,
 	) (*ClosePullRequestResponse, error)
 
-	// StarCheck from github/githubclient/queries.graphql:186
+	// StarCheck from github/githubclient/queries.graphql:202
 	StarCheck(ctx context.Context,
 		after *string,
 	) (*StarCheckResponse, error)
 
-	// StarGetRepo from github/githubclient/queries.graphql:202
+	// StarGetRepo from github/githubclient/queries.graphql:218
 	StarGetRepo(ctx context.Context,
 		owner string,
 		name string,
 	) (*StarGetRepoResponse, error)
 
-	// StarAdd from github/githubclient/queries.graphql:211
+	// StarAdd from github/githubclient/queries.graphql:227
 	StarAdd(ctx context.Context,
 		input AddStarInput,
 	) (*StarAddResponse, error)

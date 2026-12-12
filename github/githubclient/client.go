@@ -192,26 +192,7 @@ func (c *client) GetInfo(ctx context.Context, gitcmd git.GitInterface) *github.G
 		fmt.Printf("> github fetch pull requests\n")
 	}
 
-	var pullRequestConnection fezzik_types.PullRequestConnection
-	var loginName string
-	var repoID string
-	if c.config.Repo.MergeQueue {
-		resp, err := c.api.PullRequestsWithMergeQueue(ctx,
-			c.config.Repo.GitHubRepoOwner,
-			c.config.Repo.GitHubRepoName)
-		check(err)
-		pullRequestConnection = resp.Viewer.PullRequests
-		loginName = resp.Viewer.Login
-		repoID = resp.Repository.Id
-	} else {
-		resp, err := c.api.PullRequests(ctx,
-			c.config.Repo.GitHubRepoOwner,
-			c.config.Repo.GitHubRepoName)
-		check(err)
-		pullRequestConnection = resp.Viewer.PullRequests
-		loginName = resp.Viewer.Login
-		repoID = resp.Repository.Id
-	}
+	loginName, repoID, pullRequestConnection := c.fetchOpenPullRequests(ctx)
 
 	targetBranch := c.config.Repo.GitHubBranch
 	localCommitStack := git.GetLocalCommitStack(c.config, gitcmd)
@@ -250,6 +231,50 @@ func (c *client) GetInfo(ctx context.Context, gitcmd git.GitInterface) *github.G
 
 	log.Debug().Interface("Info", info).Msg("GetInfo")
 	return info
+}
+
+// fetchOpenPullRequests returns the viewer's login, the repository id, and every
+// open pull request in the configured repository authored by the viewer.
+func (c *client) fetchOpenPullRequests(ctx context.Context) (string, string, fezzik_types.PullRequestConnection) {
+	owner := c.config.Repo.GitHubRepoOwner
+	name := c.config.Repo.GitHubRepoName
+
+	var loginName, repoID string
+	var mine fezzik_types.PullRequestsViewerPullRequestsNodes
+	var cursor *string
+	for {
+		var page fezzik_types.PullRequestConnection
+		if c.config.Repo.MergeQueue {
+			resp, err := c.api.PullRequestsWithMergeQueue(ctx, owner, name, cursor)
+			check(err)
+			if resp.Repository == nil {
+				check(fmt.Errorf("repository %s/%s not found", owner, name))
+			}
+			loginName, repoID, page = resp.Viewer.Login, resp.Repository.Id, resp.Repository.PullRequests
+		} else {
+			resp, err := c.api.PullRequests(ctx, owner, name, cursor)
+			check(err)
+			if resp.Repository == nil {
+				check(fmt.Errorf("repository %s/%s not found", owner, name))
+			}
+			loginName, repoID, page = resp.Viewer.Login, resp.Repository.Id, resp.Repository.PullRequests
+		}
+
+		if page.Nodes != nil {
+			for _, node := range *page.Nodes {
+				if node != nil && node.Author != nil && node.Author.Login == loginName {
+					mine = append(mine, node)
+				}
+			}
+		}
+
+		if !page.PageInfo.HasNextPage || page.PageInfo.EndCursor == nil {
+			break
+		}
+		cursor = page.PageInfo.EndCursor
+	}
+
+	return loginName, repoID, fezzik_types.PullRequestConnection{Nodes: &mine}
 }
 
 func matchPullRequestStack(
