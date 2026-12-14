@@ -18,7 +18,10 @@ type GitHubInterface interface {
 	CreatePullRequest(ctx context.Context, gitcmd git.GitInterface, info *GitHubInfo, commit git.Commit, prevCommit *git.Commit) *PullRequest
 
 	// UpdatePullRequest updates a pull request with current commit
-	UpdatePullRequest(ctx context.Context, gitcmd git.GitInterface, info *GitHubInfo, pullRequests []*PullRequest, pr *PullRequest, commit git.Commit, prevCommit *git.Commit)
+	UpdatePullRequest(ctx context.Context, gitcmd git.GitInterface, info *GitHubInfo, pullRequests []*PullRequest, pr *PullRequest, commit git.Commit, prevCommit *git.Commit) error
+
+	// UpdatePullRequestBase changes only the base branch, leaving the title and body alone
+	UpdatePullRequestBase(ctx context.Context, pr *PullRequest, prevCommit *git.Commit) error
 
 	// AddReviewers adds a reviewer to the given pull request
 	AddReviewers(ctx context.Context, pr *PullRequest, userIDs []string)
@@ -31,6 +34,25 @@ type GitHubInterface interface {
 
 	// ClosePullRequest closes the given pull request
 	ClosePullRequest(ctx context.Context, pr *PullRequest)
+
+	// GetStacks returns the stack each pull request belongs to, keyed by pull
+	// request number
+	GetStacks(ctx context.Context, prs []*PullRequest) (map[int]*Stack, error)
+
+	// CreateStack registers the pull requests, ordered bottom first, as a stack
+	CreateStack(ctx context.Context, prs []*PullRequest) (*Stack, error)
+
+	// AddToStack appends pull requests to the top of an existing stack
+	AddToStack(ctx context.Context, stack *Stack, prs []*PullRequest) (*Stack, error)
+
+	// Unstack removes every unmerged pull request from the stack, returning
+	// what's left, or nil when it was dissolved
+	Unstack(ctx context.Context, stack *Stack) (*Stack, error)
+
+	// MergePullRequestAsync merges the pull request and, when it is stacked,
+	// every pull request below it
+	MergePullRequestAsync(ctx context.Context, pr *PullRequest,
+		mergeMethod genclient.PullRequestMergeMethod) (*MergeResult, error)
 }
 
 type GitHubInfo struct {

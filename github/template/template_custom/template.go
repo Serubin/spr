@@ -138,18 +138,27 @@ func (t *CustomTemplatizer) formatBody(commit git.Commit, stack []*github.PullRe
 		return strings.TrimSpace(commit.Body)
 	}
 
+	// GitHub's stack map replaces the list.
+	if t.repoConfig.GitHubStack {
+		notice := template.ManualMergeNotice(true)
+		if commit.Body == "" {
+			return notice
+		}
+		return fmt.Sprintf("%s\n\n---\n\n%s", commit.Body, notice)
+	}
+
 	if commit.Body == "" {
 		return fmt.Sprintf(
 			"**Stack**:\n%s\n%s",
 			template.FormatStackMarkdown(commit, stack, t.repoConfig.ShowPrTitlesInStack),
-			template.ManualMergeNotice(),
+			template.ManualMergeNotice(t.repoConfig.GitHubStack),
 		)
 	}
 
 	return fmt.Sprintf("%s\n\n---\n\n**Stack**:\n%s\n%s",
 		commit.Body,
 		template.FormatStackMarkdown(commit, stack, t.repoConfig.ShowPrTitlesInStack),
-		template.ManualMergeNotice(),
+		template.ManualMergeNotice(t.repoConfig.GitHubStack),
 	)
 }
 
