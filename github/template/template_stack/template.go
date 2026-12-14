@@ -22,12 +22,14 @@ func (t *StackTemplatizer) Title(info *github.GitHubInfo, commit git.Commit) str
 func (t *StackTemplatizer) Body(info *github.GitHubInfo, commit git.Commit, pr *github.PullRequest) string {
 	body := commit.Body
 
-	// Always show stack section and notice
 	body += "\n\n"
 	body += "---\n"
-	body += "**Stack**:\n"
-	body += template.FormatStackMarkdown(commit, info.PullRequests, t.showPrTitlesInStack)
-	body += "---\n"
+	// GitHub's stack map replaces the list.
+	if !t.githubStack {
+		body += "**Stack**:\n"
+		body += template.FormatStackMarkdown(commit, info.PullRequests, t.showPrTitlesInStack)
+		body += "---\n"
+	}
 	body += template.ManualMergeNotice(t.githubStack)
 	return body
 }

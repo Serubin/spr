@@ -63,12 +63,14 @@ func (t *WhyWhatTemplatizer) Body(info *github.GitHubInfo, commit git.Commit, pr
 
 	body := buf.String()
 
-	// Always show stack section and notice
 	body += "\n"
 	body += "---\n"
-	body += "**Stack**:\n"
-	body += template.FormatStackMarkdown(commit, info.PullRequests, true)
-	body += "---\n"
+	// GitHub's stack map replaces the list.
+	if !t.githubStack {
+		body += "**Stack**:\n"
+		body += template.FormatStackMarkdown(commit, info.PullRequests, true)
+		body += "---\n"
+	}
 	body += template.ManualMergeNotice(t.githubStack)
 	return body
 }

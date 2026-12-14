@@ -165,7 +165,9 @@ GitHub shipped [stacked pull requests](https://docs.github.com/en/pull-requests/
 in public preview in July 2026. With `githubStack: true` in `.spr.yml`,
 `git spr update` registers your pull requests as a native stack, so GitHub shows
 the stack map in the merge box, the layer numbers on each pull request, and the
-**Merge stack** button. It's off by default while the feature is in preview.
+**Merge stack** button. spr then leaves its own **Stack** list out of the pull
+request descriptions, since GitHub's stack map shows the same thing. It's off
+by default while the feature is in preview.
 
 Nothing about the local workflow changes -- it's still one commit per pull
 request. spr keeps its own branches and calls GitHub's stacks API directly, so
@@ -185,8 +187,9 @@ To try it for a single run without changing the config, pass `--stack` to
 `git spr update` or `git spr merge`; `--no-stack` does the opposite. If the API isn't
 available -- GitHub Enterprise Server, or a repository without the preview -- spr
 warns once per run and otherwise works as it does without stacks. The pull
-request footer still mentions **Merge stack**, since it's written before spr
-knows whether a stack can form.
+request description is written before spr knows whether a stack can form, so
+it still has no **Stack** list and its footer still mentions **Merge stack**;
+turn `githubStack` off for that repository to get the list back.
 
 **A stack is rebuilt, not edited, when you reorder or drop a commit.** GitHub
 rejects base branch changes on a stacked pull request, so spr takes the stack

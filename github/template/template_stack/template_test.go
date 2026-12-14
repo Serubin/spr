@@ -6,6 +6,7 @@ import (
 
 	"github.com/ejoffe/spr/git"
 	"github.com/ejoffe/spr/github"
+	"github.com/ejoffe/spr/github/template"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -859,3 +860,15 @@ func TestInsertBodyIntoPRTemplateErrors(t *testing.T) {
 	}
 }
 */
+
+func TestBody_GitHubStackOmitsStackList(t *testing.T) {
+	commit := git.Commit{CommitID: "c2", Body: "Body text"}
+	info := &github.GitHubInfo{PullRequests: []*github.PullRequest{
+		{Number: 1, Commit: git.Commit{CommitID: "c1"}},
+		{Number: 2, Commit: commit},
+	}}
+
+	body := NewStackTemplatizer(false, true).Body(info, commit, nil)
+
+	assert.Equal(t, "Body text\n\n---\n"+template.ManualMergeNotice(true), body)
+}

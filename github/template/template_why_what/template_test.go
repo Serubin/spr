@@ -6,6 +6,7 @@ import (
 
 	"github.com/ejoffe/spr/git"
 	"github.com/ejoffe/spr/github"
+	"github.com/ejoffe/spr/github/template"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -402,4 +403,19 @@ Manual review of the docs.`,
 			}
 		})
 	}
+}
+
+func TestBody_GitHubStackOmitsStackList(t *testing.T) {
+	commit := git.Commit{CommitID: "c2", Body: "Why text"}
+	info := &github.GitHubInfo{PullRequests: []*github.PullRequest{
+		{Number: 1, Commit: git.Commit{CommitID: "c1"}},
+		{Number: 2, Commit: commit},
+	}}
+
+	body := NewWhyWhatTemplatizer(true).Body(info, commit, nil)
+
+	assert.Contains(t, body, "Why text")
+	assert.NotContains(t, body, "**Stack**")
+	assert.NotContains(t, body, "#1")
+	assert.True(t, strings.HasSuffix(body, "---\n"+template.ManualMergeNotice(true)))
 }

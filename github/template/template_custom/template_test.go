@@ -11,6 +11,7 @@ import (
 	"github.com/ejoffe/spr/config"
 	"github.com/ejoffe/spr/git"
 	"github.com/ejoffe/spr/github"
+	"github.com/ejoffe/spr/github/template"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -683,4 +684,17 @@ More content
 			assert.Equal(t, tt.expected, result)
 		})
 	}
+}
+
+func TestFormatBodyGitHubStackOmitsStackList(t *testing.T) {
+	templatizer := NewCustomTemplatizer(&config.RepoConfig{GitHubStack: true}, &mockGit{rootDir: "/tmp"})
+	stack := []*github.PullRequest{
+		{Number: 1, Commit: git.Commit{CommitID: "c1"}},
+		{Number: 2, Commit: git.Commit{CommitID: "c2"}},
+	}
+	notice := template.ManualMergeNotice(true)
+
+	assert.Equal(t, "Commit body\n\n---\n\n"+notice,
+		templatizer.formatBody(git.Commit{CommitID: "c2", Body: "Commit body"}, stack))
+	assert.Equal(t, notice, templatizer.formatBody(git.Commit{CommitID: "c2"}, stack))
 }
